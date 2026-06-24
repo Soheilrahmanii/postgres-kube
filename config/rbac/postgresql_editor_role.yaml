@@ -1,0 +1,31 @@
+# permissions for end users to edit postgresqls.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/name: clusterrole
+    app.kubernetes.io/instance: postgresql-editor-role
+    app.kubernetes.io/component: rbac
+    app.kubernetes.io/created-by: postgres-kube
+    app.kubernetes.io/part-of: postgres-kube
+    app.kubernetes.io/managed-by: kustomize
+  name: postgresql-editor-role
+rules:
+- apiGroups:
+  - db.db.soheil.io
+  resources:
+  - postgresqls
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - db.db.soheil.io
+  resources:
+  - postgresqls/status
+  verbs:
+  - get

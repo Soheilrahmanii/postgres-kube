@@ -1,0 +1,202 @@
+RUNBOOK — postgres-operator
+A simple guide to get started
+================================================================================
+
+
+WHAT IS THIS?
+--------------------------------------------------------------------------------
+This is a Kubernetes operator that automatically manages PostgreSQL databases
+for you. Instead of setting up pods, storage, and passwords manually, you just
+write a simple YAML file and the operator takes care of everything.
+
+
+WHAT YOU NEED BEFORE STARTING
+--------------------------------------------------------------------------------
+Make sure you have these installed on your machine:
+
+  - Go        (version 1.21 or higher)
+  - Docker    (to build the operator image)
+  - kind      (to run a local Kubernetes cluster)
+  - kubectl   (to talk to the cluster)
+  - make      (to run build commands)
+
+
+STEP 1 — CREATE A LOCAL CLUSTER
+--------------------------------------------------------------------------------
+  kind create cluster --name postgres-operator
+
+
+STEP 2 — DEPLOY THE OPERATOR
+--------------------------------------------------------------------------------
+  make deploy-local IMG=postgres-operator:latest
+
+This builds the operator image, loads it into your cluster, and starts it.
+Wait a few seconds and then check it is running:
+
+  kubectl get pods -n postgres-operator-system
+
+You should see something like:
+
+  NAME                                          READY   STATUS    RESTARTS
+  postgres-operator-controller-manager-xxx      1/1     Running   0
+
+
+STEP 3 — CREATE YOUR FIRST DATABASE
+--------------------------------------------------------------------------------
+Run this command to create a PostgreSQL cluster named "mydb":
+
+  kubectl apply -f config/samples/db_v1alpha1_postgresql.yaml
+
+Or create one from scratch:
+
+  kubectl apply -f - <<EOF
+  apiVersion: db.soheil.io/v1alpha1
+  kind: PostgreSQL
+  metadata:
+    name: mydb
+    namespace: default
+  spec:
+    replicas: 1
+    version: "16"
+    storageSize: "1Gi"
+    databaseName: appdb
+  EOF
+
+Watch it start up:
+
+  kubectl get pg mydb -w
+
+You will see the phase go from Initializing to Running in about 30 seconds.
+
+
+STEP 4 — CONNECT TO THE DATABASE
+--------------------------------------------------------------------------------
+Get the auto-generated password:
+
+  kubectl get secret mydb-postgres-secret \
+    -o jsonpath='{.data.password}' | base64 -d
+
+Connect using a temporary pod:
+
+  kubectl run psql --image=postgres:16-alpine --rm -it --restart=Never \
+    -- psql -h mydb -U postgres -d appdb
+  # Enter the password when prompted
+
+
+STEP 5 — SCALE UP OR DOWN
+--------------------------------------------------------------------------------
+  kubectl patch pg mydb --type=merge -p '{"spec":{"replicas":3}}'
+
+Scale back down:
+
+  kubectl patch pg mydb --type=merge -p '{"spec":{"replicas":1}}'
+
+
+STEP 6 — UPGRADE POSTGRESQL VERSION
+--------------------------------------------------------------------------------
+  kubectl patch pg mydb --type=merge -p '{"spec":{"version":"16"}}'
+
+Supported versions: 14, 15, 16
+
+WARNING: Never downgrade to a lower version — it will corrupt your data.
+
+
+STEP 7 — DELETE THE DATABASE
+--------------------------------------------------------------------------------
+  kubectl delete pg mydb
+
+This removes the database, all its pods, storage, and passwords.
+WARNING: All data will be permanently deleted. There is no undo.
+
+
+STEP 8 — REMOVE EVERYTHING
+--------------------------------------------------------------------------------
+  kubectl delete pg --all              # delete all databases first
+  make undeploy                        # remove the operator
+  make uninstall                       # remove the CRD
+  kind delete cluster --name postgres-operator   # delete the cluster
+
+
+USING IT IN A REAL PRODUCTION CLUSTER
+--------------------------------------------------------------------------------
+The steps above use kind which is a fake local cluster just for testing.
+If you want to run this operator on a real Kubernetes cluster (for example
+on AWS, GCP, Azure, or your own servers), the steps are slightly different.
+
+The main difference is that a real cluster cannot load images from your laptop
+directly. You need to push the image to a container registry that the cluster
+can pull from (such as Docker Hub, Amazon ECR, or Google Artifact Registry).
+
+  1. Build the image and push it to your registry:
+
+       docker build -t your-registry/postgres-operator:v1.0.0 .
+       docker push your-registry/postgres-operator:v1.0.0
+
+     Replace "your-registry" with your actual registry address.
+     For example: docker.io/soheil/postgres-operator:v1.0.0
+
+  2. Make sure kubectl is pointing to your real cluster:
+
+       kubectl config current-context
+
+     If it is showing the wrong cluster, switch to the right one:
+
+       kubectl config use-context your-cluster-name
+
+  3. Install the CRD and deploy the operator using your pushed image:
+
+       make install
+       make deploy IMG=your-registry/postgres-operator:v1.0.0
+
+  4. Create a database the same way as before (Step 3 above).
+     But this time set a storageSize and resource limits that make sense
+     for production — do not use "1Gi" on a real system:
+
+       kubectl apply -f - <<EOF
+       apiVersion: db.soheil.io/v1alpha1
+       kind: PostgreSQL
+       metadata:
+         name: mydb
+         namespace: default
+       spec:
+         replicas: 3
+         version: "16"
+         storageSize: "50Gi"
+         databaseName: appdb
+         resources:
+           requestsCpu: "500m"
+           requestsMemory: "512Mi"
+           limitsCpu: "2"
+           limitsMemory: "2Gi"
+       EOF
+
+IMPORTANT NOTES FOR PRODUCTION:
+  - The backup feature in this project is a demo. The pg_dump runs but the
+    upload step only prints a log message — it does not actually upload to S3
+    or any storage. Do not rely on it for real backups without modifying the
+    backup script in internal/controller/builders/backup.go first.
+  - This operator does not set up replication between pods. If you run more
+    than one replica, all pods are independent — there is no primary/replica
+    setup. Use it as-is only for development or non-critical workloads.
+  - Make sure your cluster has a StorageClass available that can provision
+    persistent disks. Most managed clusters (EKS, GKE, AKS) have one by default.
+    Check with: kubectl get storageclass
+
+
+COMMON ISSUES
+--------------------------------------------------------------------------------
+
+Cluster stuck in "Initializing":
+  The postgres pod is not ready yet. Check what is wrong:
+    kubectl describe pod mydb-0
+    kubectl logs mydb-0
+
+Operator not starting:
+  Check the operator logs:
+    kubectl logs -n postgres-operator-system \
+      -l control-plane=controller-manager
+
+Need to run tests:
+  make test
+
+================================================================================

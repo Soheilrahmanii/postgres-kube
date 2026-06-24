@@ -1,0 +1,15 @@
+apiVersion: db.soheil.io/v1alpha1
+kind: PostgreSQL
+metadata:
+  name: mydb-backup
+  namespace: default
+spec:
+  replicas: 1
+  version: "16"
+  storageSize: "1Gi"
+  databaseName: appdb
+  backup:
+    enabled: true
+    schedule: "*/5 * * * *"   # every 5 minutes for demo purposes
+    storageLocation: "s3://my-backups/postgres"
+    retentionDays: 7

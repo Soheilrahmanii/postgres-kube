@@ -1,0 +1,20 @@
+apiVersion: db.soheil.io/v1alpha1
+kind: PostgreSQL
+metadata:
+  name: mydb
+  namespace: default
+spec:
+  replicas: 1
+  version: "16"
+  storageSize: "1Gi"
+  databaseName: appdb
+  resources:
+    requestsCpu: "250m"
+    requestsMemory: "256Mi"
+    limitsCpu: "500m"
+    limitsMemory: "512Mi"
+  backup:
+    enabled: false
+    schedule: "0 2 * * *"
+    storageLocation: "s3://my-backups/postgres"
+    retentionDays: 7
